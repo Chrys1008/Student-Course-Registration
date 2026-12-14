@@ -11,11 +11,12 @@
 #include <QWidget>
 
 #include "db.h"
+#include "schedule.h"
 
 // --- Course list & search ----------------------------------------------------
 // Shows every course; typing in the box narrows the list to course IDs that
 // contain the text (case-insensitive). Read-only: registering for a course is
-// a separate feature that can sit next to this panel.
+// done in the Schedule Builder (schedule.cpp), opened from the home screen.
 
 static QWidget* createCourseBrowser(sqlite3* db) {
     auto* panel = new QWidget;
@@ -25,9 +26,9 @@ static QWidget* createCourseBrowser(sqlite3* db) {
     searchEdit->setClearButtonEnabled(true);
     auto* refreshButton = new QPushButton("Refresh");
 
-    auto* table = new QTableWidget(0, 5);
-    table->setHorizontalHeaderLabels(
-        {"Course ID", "Title", "Instructor", "Credits", "Meeting time"});
+    auto* table = new QTableWidget(0, 7);
+    table->setHorizontalHeaderLabels({"Course ID", "Name", "Instructor", "Credits",
+                                      "Day", "Time", "Seats left"});
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -55,10 +56,15 @@ static QWidget* createCourseBrowser(sqlite3* db) {
         int row = 0;
         for (const Db::Course& c : courses) {
             table->setItem(row, 0, new QTableWidgetItem(QString::fromStdString(c.id)));
-            table->setItem(row, 1, new QTableWidgetItem(QString::fromStdString(c.title)));
+            table->setItem(row, 1, new QTableWidgetItem(QString::fromStdString(c.name)));
             table->setItem(row, 2, new QTableWidgetItem(QString::fromStdString(c.instructor)));
             table->setItem(row, 3, new QTableWidgetItem(QString::number(c.credits)));
-            table->setItem(row, 4, new QTableWidgetItem(QString::fromStdString(c.meetingTime)));
+            table->setItem(row, 4, new QTableWidgetItem(QString::fromStdString(c.day)));
+            table->setItem(row, 5, new QTableWidgetItem(
+                QString("%1-%2").arg(QString::fromStdString(c.startTime),
+                                     QString::fromStdString(c.endTime))));
+            table->setItem(row, 6, new QTableWidgetItem(
+                c.available() > 0 ? QString::number(c.available()) : QString("FULL")));
             ++row;
         }
 
@@ -119,16 +125,28 @@ int main(int argc, char* argv[]) {
         const QString password = passwordEdit->text();
 
         if (Db::verifyStudent(db, id.toStdString(), password.toStdString())) {
-            // Placeholder home screen: course list, registration, cancel
-            // and schedule views will live here.
-            // cancel and schedule views can be added alongside them.
+            // Home screen: course list & search, plus buttons that open the
+            // Schedule Viewer and the Schedule Builder (schedule.cpp).
             auto* home = new QWidget;
             home->setAttribute(Qt::WA_DeleteOnClose);
             home->setWindowTitle("Course Registration");
             auto* homeLayout = new QVBoxLayout(home);
             homeLayout->addWidget(new QLabel(QString("Welcome, %1!").arg(id)));
+
+            auto* viewerButton = new QPushButton("Schedule Viewer");
+            auto* builderButton = new QPushButton("Schedule Builder");
+            auto* buttonRow = new QHBoxLayout;
+            buttonRow->addWidget(viewerButton);
+            buttonRow->addWidget(builderButton);
+            buttonRow->addStretch();
+            homeLayout->addLayout(buttonRow);
+            QObject::connect(viewerButton, &QPushButton::clicked, home,
+                             [db]() { createScheduleViewer(db)->show(); });
+            QObject::connect(builderButton, &QPushButton::clicked, home,
+                             [db, id]() { createScheduleBuilder(db, id)->show(); });
+
             homeLayout->addWidget(createCourseBrowser(db), 1);
-            home->resize(720, 460);
+            home->resize(800, 500);
             home->show();
             window.close();
             return;

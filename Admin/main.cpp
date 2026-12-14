@@ -16,14 +16,17 @@
 #include <QStringList>
 #include <QTabWidget>
 #include <QTableWidget>
+#include <QTime>
+#include <QTimeEdit>
+#include <QVariant>
 #include <QVBoxLayout>
 #include <QWidget>
- 
+
 #include <functional>
- 
+
 #include "db.h"
 
-// --- Main window (Tab 1): manage student credentials ---------------------------------
+// --- Tab 1: manage student credentials ---------------------------------------
 
 static QWidget* createManagerWindow(sqlite3* db) {
     auto* window = new QWidget;
@@ -248,8 +251,6 @@ static QWidget* createManagerWindow(sqlite3* db) {
     return window;
 }
 
-// line 251- 671 --> new changes
-
 // --- Helpers for the course and schedule tabs --------------------------------
 
 // A plain QWidget that runs a callback every time it becomes visible, so a tab
@@ -265,14 +266,21 @@ protected:
     }
 };
 
-// "CS101 - Intro to Programming (3 cr, Mon 09:00-10:30)"
+// "CS101 - Intro to Programming (Monday 08:00-10:00)"
+static QString courseLine(const Db::Course& c) {
+    return QString("%1 - %2 (%3 %4-%5)")
+        .arg(QString::fromStdString(c.id), QString::fromStdString(c.name),
+             QString::fromStdString(c.day), QString::fromStdString(c.startTime),
+             QString::fromStdString(c.endTime));
+}
+
+// The same, plus seats: "CS101 - Intro (Monday 08:00-10:00, 12 of 30 seats left)"
 static QString courseSummary(const Db::Course& c) {
-    QStringList details;
-    details << QString("%1 cr").arg(c.credits);
-    if (!c.meetingTime.empty()) details << QString::fromStdString(c.meetingTime);
-    return QString("%1 - %2 (%3)")
-        .arg(QString::fromStdString(c.id), QString::fromStdString(c.title),
-             details.join(", "));
+    return QString("%1 - %2 (%3 %4-%5, %6 of %7 seats left)")
+        .arg(QString::fromStdString(c.id), QString::fromStdString(c.name),
+             QString::fromStdString(c.day), QString::fromStdString(c.startTime),
+             QString::fromStdString(c.endTime), QString::number(c.available()),
+             QString::number(c.capacity));
 }
 
 // --- Tab 2: add / modify / remove courses -------------------------------------
@@ -281,9 +289,9 @@ static QWidget* createCourseManagerPanel(sqlite3* db) {
     auto* panel = new QWidget;
 
     // Left: every course
-    auto* table = new QTableWidget(0, 5);
-    table->setHorizontalHeaderLabels(
-        {"Course ID", "Title", "Instructor", "Credits", "Meeting time"});
+    auto* table = new QTableWidget(0, 7);
+    table->setHorizontalHeaderLabels({"Course ID", "Name", "Instructor", "Credits",
+                                      "Day", "Time", "Seats taken"});
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -293,13 +301,21 @@ static QWidget* createCourseManagerPanel(sqlite3* db) {
     // Right: the form
     auto* idEdit = new QLineEdit;
     idEdit->setPlaceholderText("e.g. CS101");
-    auto* titleEdit = new QLineEdit;
+    auto* nameEdit = new QLineEdit;
     auto* instructorEdit = new QLineEdit;
     auto* creditsSpin = new QSpinBox;
     creditsSpin->setRange(0, 12);
     creditsSpin->setValue(3);
-    auto* timeEdit = new QLineEdit;
-    timeEdit->setPlaceholderText("e.g. Mon 09:00-10:30");
+    auto* dayCombo = new QComboBox;
+    dayCombo->addItems({"Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
+                        "Saturday", "Sunday"});
+    auto* startEdit = new QTimeEdit(QTime(8, 0));
+    startEdit->setDisplayFormat("HH:mm");
+    auto* endEdit = new QTimeEdit(QTime(10, 0));
+    endEdit->setDisplayFormat("HH:mm");
+    auto* capacitySpin = new QSpinBox;
+    capacitySpin->setRange(1, 500);
+    capacitySpin->setValue(30);
 
     auto* addButton = new QPushButton("Add course");
     auto* saveButton = new QPushButton("Save changes");
@@ -317,10 +333,13 @@ static QWidget* createCourseManagerPanel(sqlite3* db) {
 
     auto* form = new QFormLayout;
     form->addRow("Course ID:", idEdit);
-    form->addRow("Title:", titleEdit);
+    form->addRow("Name:", nameEdit);
     form->addRow("Instructor:", instructorEdit);
     form->addRow("Credits:", creditsSpin);
-    form->addRow("Meeting time:", timeEdit);
+    form->addRow("Day:", dayCombo);
+    form->addRow("Start time:", startEdit);
+    form->addRow("End time:", endEdit);
+    form->addRow("Capacity (seats):", capacitySpin);
 
     auto* box = new QGroupBox("Course details");
     auto* boxLayout = new QVBoxLayout(box);
@@ -366,19 +385,37 @@ static QWidget* createCourseManagerPanel(sqlite3* db) {
 
     auto clearForm = [=]() {
         idEdit->clear();
-        titleEdit->clear();
+        nameEdit->clear();
         instructorEdit->clear();
         creditsSpin->setValue(3);
-        timeEdit->clear();
+        dayCombo->setCurrentIndex(0);
+        startEdit->setTime(QTime(8, 0));
+        endEdit->setTime(QTime(10, 0));
+        capacitySpin->setValue(30);
+    };
+
+    auto fillForm = [=](const Db::Course& c) {
+        idEdit->setText(QString::fromStdString(c.id));
+        nameEdit->setText(QString::fromStdString(c.name));
+        instructorEdit->setText(QString::fromStdString(c.instructor));
+        creditsSpin->setValue(c.credits);
+        const int dayIndex = dayCombo->findText(QString::fromStdString(c.day));
+        if (dayIndex >= 0) dayCombo->setCurrentIndex(dayIndex);
+        startEdit->setTime(QTime::fromString(QString::fromStdString(c.startTime), "HH:mm"));
+        endEdit->setTime(QTime::fromString(QString::fromStdString(c.endTime), "HH:mm"));
+        capacitySpin->setValue(c.capacity);
     };
 
     auto readForm = [=]() {
         Db::Course c;
         c.id = idEdit->text().trimmed().toStdString();
-        c.title = titleEdit->text().trimmed().toStdString();
+        c.name = nameEdit->text().trimmed().toStdString();
         c.instructor = instructorEdit->text().trimmed().toStdString();
         c.credits = creditsSpin->value();
-        c.meetingTime = timeEdit->text().trimmed().toStdString();
+        c.day = dayCombo->currentText().toStdString();
+        c.startTime = startEdit->time().toString("HH:mm").toStdString();
+        c.endTime = endEdit->time().toString("HH:mm").toStdString();
+        c.capacity = capacitySpin->value();
         return c;
     };
 
@@ -392,10 +429,15 @@ static QWidget* createCourseManagerPanel(sqlite3* db) {
         int selectRow = -1;
         for (const Db::Course& c : courses) {
             table->setItem(row, 0, new QTableWidgetItem(QString::fromStdString(c.id)));
-            table->setItem(row, 1, new QTableWidgetItem(QString::fromStdString(c.title)));
+            table->setItem(row, 1, new QTableWidgetItem(QString::fromStdString(c.name)));
             table->setItem(row, 2, new QTableWidgetItem(QString::fromStdString(c.instructor)));
             table->setItem(row, 3, new QTableWidgetItem(QString::number(c.credits)));
-            table->setItem(row, 4, new QTableWidgetItem(QString::fromStdString(c.meetingTime)));
+            table->setItem(row, 4, new QTableWidgetItem(QString::fromStdString(c.day)));
+            table->setItem(row, 5, new QTableWidgetItem(
+                QString("%1-%2").arg(QString::fromStdString(c.startTime),
+                                     QString::fromStdString(c.endTime))));
+            table->setItem(row, 6, new QTableWidgetItem(
+                QString("%1/%2").arg(c.enrolled).arg(c.capacity)));
             if (QString::fromStdString(c.id) == selectId) selectRow = row;
             ++row;
         }
@@ -403,17 +445,23 @@ static QWidget* createCourseManagerPanel(sqlite3* db) {
         updateControls();
     };
 
+    // Checks the form before it is sent to the database.
+    auto formProblem = [=](const Db::Course& c) -> QString {
+        if (c.id.empty() || c.name.empty()) return "Course ID and name are required.";
+        if (c.endTime <= c.startTime) return "End time must be after the start time.";
+        return QString();
+    };
+
     // --- Actions ---------------------------------------------------------------
 
-    // Picking a row copies it into the form.
+    // Picking a row copies that course into the form.
     QObject::connect(table, &QTableWidget::itemSelectionChanged, panel, [=]() {
         const int row = selectedRow();
-        if (row >= 0 && table->item(row, 0) && table->item(row, 4)) {
-            idEdit->setText(table->item(row, 0)->text());
-            titleEdit->setText(table->item(row, 1)->text());
-            instructorEdit->setText(table->item(row, 2)->text());
-            creditsSpin->setValue(table->item(row, 3)->text().toInt());
-            timeEdit->setText(table->item(row, 4)->text());
+        if (row >= 0 && table->item(row, 0)) {
+            Db::Course c;
+            if (Db::getCourse(db, table->item(row, 0)->text().toStdString(), c)) {
+                fillForm(c);
+            }
         }
         updateControls();
     });
@@ -427,8 +475,9 @@ static QWidget* createCourseManagerPanel(sqlite3* db) {
 
     QObject::connect(addButton, &QPushButton::clicked, panel, [=]() {
         const Db::Course c = readForm();
-        if (c.id.empty() || c.title.empty()) {
-            showStatus("Course ID and title are required.", false);
+        const QString problem = formProblem(c);
+        if (!problem.isEmpty()) {
+            showStatus(problem, false);
             return;
         }
 
@@ -452,8 +501,9 @@ static QWidget* createCourseManagerPanel(sqlite3* db) {
     QObject::connect(saveButton, &QPushButton::clicked, panel, [=]() {
         const Db::Course c = readForm();
         if (c.id.empty()) return;
-        if (c.title.empty()) {
-            showStatus("Title cannot be empty.", false);
+        const QString problem = formProblem(c);
+        if (!problem.isEmpty()) {
+            showStatus(problem, false);
             return;
         }
 
@@ -471,7 +521,9 @@ static QWidget* createCourseManagerPanel(sqlite3* db) {
             break;
         case Db::Result::Duplicate:
         case Db::Result::Error:
-            showStatus(QString("Database error: %1").arg(QString::fromStdString(err)), false);
+            // updateCourse words its own message (e.g. capacity too low).
+            showStatus(err.empty() ? QString("Database error.")
+                                   : QString::fromStdString(err), false);
             break;
         }
     });
@@ -560,8 +612,8 @@ static QWidget* createScheduleEditorPanel(sqlite3* db) {
         scheduleList->clear();
         const QString student = studentCombo->currentText();
         if (!student.isEmpty()) {
-            for (const Db::Course& c : Db::listEnrollments(db, student.toStdString())) {
-                auto* item = new QListWidgetItem(courseSummary(c));
+            for (const Db::Course& c : Db::listRegistrations(db, student.toStdString())) {
+                auto* item = new QListWidgetItem(courseLine(c));
                 item->setData(Qt::UserRole, QString::fromStdString(c.id));
                 scheduleList->addItem(item);
             }
@@ -570,7 +622,8 @@ static QWidget* createScheduleEditorPanel(sqlite3* db) {
     };
 
     // Reloads both drop-downs (students and courses can change in the other
-    // tabs), keeps the current student picked if they still exist.
+    // tabs, and seat counts change when a course is added or removed here),
+    // keeping the current student and course picked if they still exist.
     auto reloadAll = [=]() {
         {
             const QSignalBlocker blocker(studentCombo);
@@ -584,10 +637,13 @@ static QWidget* createScheduleEditorPanel(sqlite3* db) {
         }
         {
             const QSignalBlocker blocker(courseCombo);
+            const QVariant previous = courseCombo->currentData();
             courseCombo->clear();
-            for (const Db::Course& c : Db::listCourses(db)) {
+            for (const Db::Course& c : Db::listCourses(db, "", Db::Order::ByTime)) {
                 courseCombo->addItem(courseSummary(c), QString::fromStdString(c.id));
             }
+            const int index = courseCombo->findData(previous);
+            if (index >= 0) courseCombo->setCurrentIndex(index);
         }
         loadSchedule();
     };
@@ -599,28 +655,21 @@ static QWidget* createScheduleEditorPanel(sqlite3* db) {
     QObject::connect(scheduleList, &QListWidget::currentItemChanged, panel,
                      [=]() { updateButtons(); });
 
+    // Same rules as the student's own Schedule Builder: free seat, no
+    // duplicate, no time clash. Db::registerStudent words the message.
     QObject::connect(addButton, &QPushButton::clicked, panel, [=]() {
         const QString student = studentCombo->currentText();
         const QString course = courseCombo->currentData().toString();
         if (student.isEmpty() || course.isEmpty()) return;
 
         std::string err;
-        switch (Db::addEnrollment(db, student.toStdString(), course.toStdString(), err)) {
-        case Db::Result::Ok:
+        if (Db::registerStudent(db, student.toStdString(), course.toStdString(), err) ==
+            Db::Result::Ok) {
             showStatus(QString("Added %1 to %2's schedule.").arg(course, student), true);
-            loadSchedule();
-            break;
-        case Db::Result::Duplicate:
-            showStatus(QString("%1 is already on %2's schedule.").arg(course, student), false);
-            break;
-        case Db::Result::NotFound:
-            showStatus("That student or course no longer exists.", false);
-            reloadAll();
-            break;
-        case Db::Result::Error:
-            showStatus(QString("Database error: %1").arg(QString::fromStdString(err)), false);
-            break;
+        } else {
+            showStatus(QString::fromStdString(err), false);
         }
+        reloadAll();
     });
 
     QObject::connect(removeButton, &QPushButton::clicked, panel, [=]() {
@@ -630,20 +679,19 @@ static QWidget* createScheduleEditorPanel(sqlite3* db) {
         const QString course = item->data(Qt::UserRole).toString();
 
         std::string err;
-        switch (Db::removeEnrollment(db, student.toStdString(), course.toStdString(), err)) {
+        switch (Db::unregisterStudent(db, student.toStdString(), course.toStdString(), err)) {
         case Db::Result::Ok:
             showStatus(QString("Removed %1 from %2's schedule.").arg(course, student), true);
-            loadSchedule();
             break;
         case Db::Result::NotFound:
             showStatus(QString("%1 was not on %2's schedule.").arg(course, student), false);
-            loadSchedule();
             break;
         case Db::Result::Duplicate:
         case Db::Result::Error:
             showStatus(QString("Database error: %1").arg(QString::fromStdString(err)), false);
             break;
         }
+        reloadAll();
     });
 
     panel->onShow = reloadAll;
@@ -669,6 +717,7 @@ static QWidget* createAdminWindow(sqlite3* db) {
     window->resize(860, 520);
     return window;
 }
+
 // --- Login window ---------------------------------------------------------------
 
 static QWidget* createLoginWindow(sqlite3* db) {
@@ -700,8 +749,6 @@ static QWidget* createLoginWindow(sqlite3* db) {
         const std::string password = passwordEdit->text().toStdString();
 
         if (Db::verifyAdmin(db, user, password)) {
-            // QWidget* manager = createManagerWindow(db);
-            // manager->show();
             QWidget* admin = createAdminWindow(db);
             admin->show();
             window->close();

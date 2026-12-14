@@ -43,6 +43,12 @@ if(EXISTS "${SQLITE_AMALGAMATION_C}")
     target_compile_definitions(student_app PRIVATE DB_PATH="${REGISTRATION_DB_PATH}")
     target_link_libraries(student_app PRIVATE Qt6::Widgets)
 
+    qt_add_executable(student_app
+        Student/main.cpp
+        Student/schedule.cpp
+        "${SQLITE_AMALGAMATION_C}"
+    )
+
     # Threading / dl libraries on Unix-like systems
     if(UNIX AND NOT APPLE)
         target_link_libraries(admin_app PRIVATE pthread dl)
