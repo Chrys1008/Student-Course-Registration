@@ -54,8 +54,7 @@ inline const char* orderClause(Order order) {
 
 // Prepares `sql`, binds the text parameters in order, runs it once and maps
 // the outcome to a Result. A primary-key clash is reported as Duplicate.
-inline Result run(sqlite3* db, const char* sql,
-                  const std::vector<std::string>& params, std::string& error) {
+inline Result run(sqlite3* db, const char* sql, const std::vector<std::string>& params, std::string& error) {
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
         error = sqlite3_errmsg(db);
@@ -63,8 +62,7 @@ inline Result run(sqlite3* db, const char* sql,
     }
 
     for (size_t i = 0; i < params.size(); ++i) {
-        sqlite3_bind_text(stmt, static_cast<int>(i) + 1, params[i].c_str(), -1,
-                          SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, static_cast<int>(i) + 1, params[i].c_str(), -1, SQLITE_TRANSIENT); // SQLITE_TRANSIENT copies the statement in its own memory, so we can safely free the string after sqlite3_step() returns.
     }
 
     int rc = sqlite3_step(stmt);
@@ -99,8 +97,7 @@ inline bool scalarInt(sqlite3* db, const char* sql,
 }
 
 // True if exactly one row matches the ID and its stored password equals `password`.
-inline bool verify(sqlite3* db, const char* sql, const std::string& id,
-                   const std::string& password) {
+inline bool verify(sqlite3* db, const char* sql, const std::string& id, const std::string& password) {
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
         return false;
@@ -293,10 +290,8 @@ inline bool verifyStudent(sqlite3* db, const std::string& id,
                           id, password);
 }
 
-inline bool verifyAdmin(sqlite3* db, const std::string& id,
-                        const std::string& password) {
-    return detail::verify(db, "SELECT password FROM admins WHERE admin_id = ?;",
-                          id, password);
+inline bool verifyAdmin(sqlite3* db, const std::string& id, const std::string& password) {
+    return detail::verify(db, "SELECT password FROM admins WHERE admin_id = ?;", id, password);
 }
 
 // --- Student credentials -----------------------------------------------------

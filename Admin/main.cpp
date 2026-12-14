@@ -725,7 +725,7 @@ static QWidget* createLoginWindow(sqlite3* db) {
     window->setAttribute(Qt::WA_DeleteOnClose);
     window->setWindowTitle("Admin Login");
 
-    auto* userEdit = new QLineEdit;
+    auto* userEdit = new QLineEdit; // Creating a new input field
     userEdit->setPlaceholderText("Username");
     auto* passwordEdit = new QLineEdit;
     passwordEdit->setEchoMode(QLineEdit::Password);
